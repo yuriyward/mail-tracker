@@ -528,33 +528,105 @@ export const messageDetail = async (
 };
 
 /**
+ * Which counted opens to read. A preload hint (src/preload.ts) compares opens to one
+ * address across emails, and a re-open (src/reopen.ts) compares opens within one token
+ * set, so the opens of some emails plus every open to their current addresses give the
+ * same hints and re-opens for those emails as every open would. `emails`: those emails'
+ * tokens; `address`: one person's token sets; null: every open.
+ */
+export type OpenScope =
+  | { emails: readonly string[] }
+  | { address: string }
+  | null;
+
+const COUNTED_OPEN = `e.kind = 'open' AND e.class IN ('human', 'proxy') AND ${COUNTED}`;
+const OPEN_COLUMNS =
+  "e.id, e.at, e.message_token, e.recipient_token, e.class, e.reason";
+
+/** The scoped emails, from a bound JSON array (D1 caps bound parameters at 100). */
+const SCOPED = "(SELECT value FROM json_each(?1))";
+
+/**
+ * Current token sets of the scoped emails, and of their known addresses on any email;
+ * reached through indexes on recipients, then events by recipient_token.
+ */
+const SCOPED_SETS = `(SELECT token FROM recipients WHERE current = 1 AND message_token IN ${SCOPED}
+  UNION SELECT token FROM recipients WHERE current = 1 AND address IN
+    (SELECT address FROM recipients WHERE current = 1 AND address != '' AND message_token IN ${SCOPED}))`;
+
+const ADDRESS_SETS =
+  "(SELECT token FROM recipients WHERE current = 1 AND address = ?1)";
+
+const throughSets = (sets: string): string =>
+  `SELECT ${OPEN_COLUMNS}, r.address FROM events e
+   JOIN messages m ON m.token = e.message_token
+   JOIN recipients r ON r.token = e.recipient_token
+   WHERE e.recipient_token IN ${sets} AND ${COUNTED_OPEN}`;
+
+/** `+` keeps SQLite on events_message_at: by recipient_token, NULL is every old email. */
+const MESSAGE_LEVEL = `SELECT ${OPEN_COLUMNS}, NULL AS address FROM events e
+   JOIN messages m ON m.token = e.message_token
+   WHERE e.message_token IN ${SCOPED} AND +e.recipient_token IS NULL AND ${COUNTED_OPEN}`;
+
+const EVERY_OPEN = `SELECT ${OPEN_COLUMNS}, r.address FROM events e
+   JOIN messages m ON m.token = e.message_token
+   LEFT JOIN recipients r ON r.token = e.recipient_token
+   WHERE ${COUNTED_OPEN} AND (e.recipient_token IS NULL OR r.current = 1)`;
+
+/** The SQL of a scope and its one bound value (null: nothing to bind). */
+export interface OpensQuery {
+  sql: string;
+  value: string | null;
+}
+
+/** The query for a scope (exported for the query-plan test). */
+export const countedOpensQuery = (scope: OpenScope): OpensQuery => {
+  if (scope === null) {
+    return { sql: `${EVERY_OPEN} ORDER BY e.at, e.id`, value: null };
+  }
+  if ("address" in scope) {
+    return {
+      sql: `${throughSets(ADDRESS_SETS)} ORDER BY e.at, e.id`,
+      value: scope.address,
+    };
+  }
+  return {
+    sql: `${throughSets(SCOPED_SETS)} UNION ALL ${MESSAGE_LEVEL} ORDER BY 2, 1`,
+    value: JSON.stringify(scope.emails),
+  };
+};
+
+/**
  * Every counted, non-repeat open (probable human or on-open image proxy) through a current recipient's token set
  * or a message-level token, oldest first: the input of the re-open signal (src/reopen.ts)
  * and of the Gmail preload hint (src/preload.ts), which compares emails to one address.
+ * A scope (OpenScope) reads only what its emails or person need, not every open.
  */
-export const countedOpens = async (db: Db): Promise<CountedOpenRow[]> =>
-  await many(
-    db.prepare(
-      `SELECT e.id, e.at, e.message_token, e.recipient_token, e.class, e.reason,
-         r.address FROM events e
-       JOIN messages m ON m.token = e.message_token
-       LEFT JOIN recipients r ON r.token = e.recipient_token
-       WHERE e.kind = 'open' AND e.class IN ('human', 'proxy') AND ${COUNTED}
-         AND (e.recipient_token IS NULL OR r.current = 1)
-       ORDER BY e.at, e.id`
-    ),
+export const countedOpens = async (
+  db: Db,
+  scope: OpenScope = null
+): Promise<CountedOpenRow[]> => {
+  const { sql, value } = countedOpensQuery(scope);
+  const statement = db.prepare(sql);
+  return await many(
+    value === null ? statement : statement.bind(value),
     countedOpenRow
   );
+};
 
-/** Current, known addresses per email, in draft order. */
+/** Current, known addresses of these emails, in draft order. */
 export const currentAddresses = async (
-  db: Db
+  db: Db,
+  emails: readonly string[]
 ): Promise<Map<string, string[]>> => {
   const rows = await many(
-    db.prepare(
-      `SELECT message_token, address FROM recipients
-       WHERE current = 1 AND address != '' ORDER BY message_token, position`
-    ),
+    db
+      .prepare(
+        `SELECT message_token, address FROM recipients
+         WHERE current = 1 AND address != '' AND message_token IN ${SCOPED}
+         ORDER BY message_token, position`
+      )
+      .bind(JSON.stringify(emails)),
     recipientRow.pick({ address: true, message_token: true })
   );
   const byMessage = new Map<string, string[]>();

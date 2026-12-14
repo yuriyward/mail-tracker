@@ -1,0 +1,12 @@
+// A local D1 in workerd for src/__tests__/rows-read.test.ts: no deploy target, no remote.
+{
+  "name": "mail-tracker-rows-read-test",
+  "compatibility_date": "2026-11-01",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "rows-read-test",
+      "database_id": "local-rows-read-test",
+    },
+  ],
+}

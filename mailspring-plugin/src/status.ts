@@ -117,19 +117,24 @@ export const createStatusComponents = (options: {
       };
       setDetail(null);
       void refresh();
-      const timer = setInterval(() => {
-        void refresh();
-      }, READ_REFRESH_MS);
+      // Thread-list icons (one per visible thread) never poll: each poll is a detail read.
+      const timer = compact
+        ? null
+        : setInterval(() => {
+            void refresh();
+          }, READ_REFRESH_MS);
       const focus = () => {
         void refresh();
       };
       window.addEventListener("focus", focus);
       return () => {
         active = false;
-        clearInterval(timer);
+        if (timer !== null) {
+          clearInterval(timer);
+        }
         window.removeEventListener("focus", focus);
       };
-    }, [messages]);
+    }, [messages, compact]);
     if (!detail) {
       return null;
     }

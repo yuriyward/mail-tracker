@@ -32,10 +32,11 @@ export const listView = async (
   limit: number,
   listed: Listed = "listed"
 ): Promise<ListView> => {
-  const [summaries, addresses, opens] = await Promise.all([
-    listMessages(db, limit, listed),
-    currentAddresses(db),
-    countedOpens(db),
+  const summaries = await listMessages(db, limit, listed);
+  const emails = summaries.map((m) => m.token);
+  const [addresses, opens] = await Promise.all([
+    currentAddresses(db, emails),
+    countedOpens(db, { emails }),
   ]);
   const { byEmail } = reopensByEmail(opens);
   return {
@@ -55,7 +56,10 @@ export interface DetailView {
   preloads: Map<number, string>;
 }
 
-/** One email's rows, with the Gmail preload hints worked out over every email. */
+/**
+ * One email's rows, with the Gmail preload hints worked out against every email to its
+ * current addresses: the rows read follow this email and its recipients, not every open.
+ */
 export const detailView = async (
   db: Db,
   token: string
@@ -65,14 +69,18 @@ export const detailView = async (
   }
   const [detail, opens] = await Promise.all([
     messageDetail(db, token),
-    countedOpens(db),
+    countedOpens(db, { emails: [token] }),
   ]);
   return detail ? { detail, preloads: preloadHints(opens) } : null;
 };
 
-/** Re-opens per current token set, over every listed email. */
-const reopensBySet = async (db: Db): Promise<Map<string, Reopens>> =>
-  reopensByEmail(await countedOpens(db)).bySet;
+/** Re-opens per current token set: over every email, or one person's token sets. */
+const reopensBySet = async (
+  db: Db,
+  address: string | null = null
+): Promise<Map<string, Reopens>> =>
+  reopensByEmail(await countedOpens(db, address === null ? null : { address }))
+    .bySet;
 
 /** Everyone the listed emails went to, newest activity first. */
 export const peopleView = async (db: Db): Promise<Person[]> => {
@@ -97,9 +105,10 @@ export const personView = async (
   if (!address.includes("@")) {
     return null;
   }
+  const normalised = normaliseAddress(address);
   const [rows, bySet] = await Promise.all([
-    recipientActivity(db, normaliseAddress(address)),
-    reopensBySet(db),
+    recipientActivity(db, normalised),
+    reopensBySet(db, normalised),
   ]);
   const [first] = rows;
   if (!first) {

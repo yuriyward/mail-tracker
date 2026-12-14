@@ -1,5 +1,5 @@
 /* oxlint-disable no-await-in-loop -- exercise each failure and token route independently against the same fixture. */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
 import * as React from "react";
@@ -425,4 +425,45 @@ test("a Gmail Sent message (All Mail folder, sent by the owner) resolves by Mess
   expect(
     await client.read(Object.assign(sent, { isFromMe: () => false }))
   ).toBeNull();
+});
+
+test("thread-list icons fetch on mount and focus, never on a timer; the header polls", async () => {
+  let reads = 0;
+  const components = createStatusComponents({
+    React,
+    openPanel: () => {},
+    read: async () => {
+      reads += 1;
+      return await Promise.resolve(DETAIL);
+    },
+  });
+  const timers = spyOn(globalThis, "setInterval");
+  const delays = () => timers.mock.calls.map(([, ms]) => ms);
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    root.render(
+      React.createElement(components.ThreadIcon, {
+        thread: { __messages: [draft({ draft: false })] },
+      })
+    );
+    await Bun.sleep(30);
+    expect(reads).toBe(1);
+    expect(delays()).toEqual([]);
+    window.dispatchEvent(new Event("focus"));
+    await Bun.sleep(30);
+    expect(reads).toBe(2);
+    root.render(
+      React.createElement(components.MessageStatus, {
+        message: draft({ draft: false }),
+      })
+    );
+    await Bun.sleep(30);
+    expect(delays()).toEqual([60_000]);
+  } finally {
+    timers.mockRestore();
+    root.unmount();
+    host.remove();
+  }
 });
