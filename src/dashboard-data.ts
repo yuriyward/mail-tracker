@@ -331,7 +331,7 @@ export const messageTotals = ({
 };
 
 export const listMessage = (
-  m: MessageSummary,
+  m: Omit<MessageSummary, "events">,
   extra: { addresses: string[]; reopens: Reopens }
 ): ListMessage => ({
   addresses: extra.addresses,

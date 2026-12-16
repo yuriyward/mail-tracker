@@ -31,7 +31,8 @@ export interface PreloadCandidate {
   reason: string;
 }
 
-const isGmailOpen = (o: PreloadCandidate): boolean =>
+/** An on-open Gmail proxy hit: the only kind a hint compares. */
+export const isGmailOpen = (o: PreloadCandidate): boolean =>
   o.class === "proxy" &&
   eventDisplay({ class: o.class, kind: "open", reason: o.reason }).via ===
     "Gmail";
@@ -87,4 +88,20 @@ export const preloadHints = (
     }
   }
   return hints;
+};
+
+/**
+ * The times whose opens on other emails a hint on one of `opens` can compare it with:
+ * PRELOAD_WINDOW_MS before the first Gmail open to a known address, to the last one
+ * (inclusive); null when there is none, so no other open can matter.
+ */
+export const hintWindow = (
+  opens: readonly PreloadCandidate[]
+): { from: number; to: number } | null => {
+  const times = opens
+    .filter((o) => o.address !== null && o.address !== "" && isGmailOpen(o))
+    .map((o) => o.at);
+  return times.length === 0
+    ? null
+    : { from: Math.min(...times) - PRELOAD_WINDOW_MS, to: Math.max(...times) };
 };

@@ -135,7 +135,8 @@ const adoption = async (
 
 /** The list rows of the read API; with `unsent`, each email's image tokens too. */
 const listRows = (view: ListView, imageTokens: Map<string, string[]> | null) =>
-  view.summaries.map((m, index) => {
+  // A list that walked every event (the default) always has its summaries.
+  (view.summaries ?? []).map((m, index) => {
     const row = {
       ...m,
       addresses: view.messages[index]?.addresses ?? [],

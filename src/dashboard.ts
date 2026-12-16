@@ -53,7 +53,8 @@ const IMMUTABLE = "private, max-age=31536000, immutable";
 const INDEX = "/app/index.html";
 
 const listData = async (db: Db, now: number): Promise<ListData> => {
-  const { messages } = await listView(db, LIST_LIMIT);
+  // The app shows no count of every event, so only counted events are read.
+  const { messages } = await listView(db, LIST_LIMIT, "listed", "counted");
   return { messages, updated: now };
 };
 
