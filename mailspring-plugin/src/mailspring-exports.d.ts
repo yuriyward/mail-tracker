@@ -17,6 +17,8 @@ declare module "mailspring-exports" {
     isFromMe?: () => boolean;
     headerMessageId: string;
     accountId: string;
+    /** When the message was sent (app/src/flux/models/message.ts). */
+    date?: Date;
     draft: boolean;
     plaintext: boolean;
     body?: string;
